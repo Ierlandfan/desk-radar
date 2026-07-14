@@ -7,7 +7,12 @@
 #include "config.h"
 #include "radar_view.h"
 #include "ui.h"
+#if defined(BOARD_SPOTPEAR_LCD185)
+#include "touch_cst816.h"
+#include "io_expander_pca9554.h"
+#else
 #include "touch_cst9217.h"
+#endif
 
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -15,10 +20,14 @@
 #include <esp_heap_caps.h>
 
 // --- Arduino_GFX panel -------------------------------------------------------
-// Typed as Arduino_CO5300* (not Arduino_GFX*) so setBrightness() — declared on
-// Arduino_OLED, not the GFX base — is reachable.
+// Typed as the concrete panel class (not Arduino_GFX*) so setBrightness() (CO5300) /
+// panel-specific calls stay reachable.
 static Arduino_DataBus *s_bus = nullptr;
+#if defined(BOARD_SPOTPEAR_LCD185)
+static Arduino_ST77916 *s_gfx = nullptr;
+#else
 static Arduino_CO5300  *s_gfx = nullptr;
+#endif
 
 // --- LVGL plumbing -----------------------------------------------------------
 #define LVGL_BUF_LINES 40    // partial draw-buffer height (lines); kept in fast internal RAM
@@ -82,8 +91,8 @@ static void flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *px) 
     lv_disp_flush_ready(drv);
 }
 
-// CO5300 (QSPI) requires 2-pixel-aligned flush windows: even start, odd end.
-// Without this, partial-area updates (e.g. the radar sweep) tear / ghost / flicker.
+// QSPI panels here (CO5300, ST77916) want 2-pixel-aligned flush windows: even start, odd
+// end. Without this, partial-area updates (e.g. the radar sweep) tear / ghost / flicker.
 static void rounder_cb(lv_disp_drv_t *drv, lv_area_t *area) {
     (void)drv;
     area->x1 &= ~1;
@@ -92,7 +101,8 @@ static void rounder_cb(lv_disp_drv_t *drv, lv_area_t *area) {
     area->y2 |= 1;
 }
 
-// CST9217 touch -> LVGL pointer. LVGL keeps the last point on release.
+// Touch (CST9217 or CST816, whichever this board build compiles in) -> LVGL pointer.
+// LVGL keeps the last point on release.
 static void touch_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data) {
     (void)drv;
     uint16_t x, y;
@@ -115,6 +125,26 @@ static void touch_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data) {
 namespace display {
 
 bool begin() {
+#if defined(BOARD_SPOTPEAR_LCD185)
+    Serial.println("[display] init ST77916 QSPI (Spotpear LCD-1.85)...");
+    if (!ioexp_begin()) {
+        Serial.println("[display] PCA9554 not responding — check I2C_ADDR_IO_EXPANDER in config.h");
+    }
+    ioexp_reset_pulse(EXIO_LCD_RST);   // panel reset lives on the expander, not a direct GPIO
+    s_bus = new Arduino_ESP32QSPI(PIN_LCD_CS, PIN_LCD_SCLK,
+                                  PIN_LCD_D0, PIN_LCD_D1, PIN_LCD_D2, PIN_LCD_D3);
+    // ips=true reproduces the working yaml's `invert_colors: true` (sends INVON after init).
+    s_gfx = new Arduino_ST77916(s_bus, GFX_NOT_DEFINED /*reset already pulsed via expander*/,
+                                0 /*rotation*/, true /*ips*/, SCREEN_W, SCREEN_H,
+                                LCD_COL_OFFSET, LCD_ROW_OFFSET, 0, 0);
+    if (!s_gfx->begin(LCD_QSPI_HZ)) {
+        Serial.println("[display] gfx->begin() FAILED");
+        return false;
+    }
+    s_gfx->fillScreen(RGB565_BLACK);
+    ledcAttach(PIN_BACKLIGHT, 20000 /*Hz*/, 8 /*bit*/);   // no panel brightness cmd on this display
+    ledcWrite(PIN_BACKLIGHT, BRIGHTNESS_DEFAULT);
+#else
     Serial.println("[display] init CO5300 QSPI...");
     s_bus = new Arduino_ESP32QSPI(PIN_LCD_CS, PIN_LCD_SCLK,
                                   PIN_LCD_D0, PIN_LCD_D1, PIN_LCD_D2, PIN_LCD_D3);
@@ -127,6 +157,7 @@ bool begin() {
     }
     s_gfx->fillScreen(RGB565_BLACK);
     s_gfx->setBrightness(BRIGHTNESS_DEFAULT);
+#endif
     Serial.println("[display] panel up; init LVGL...");
 
     lv_init();
@@ -163,7 +194,7 @@ bool begin() {
         s_indev_drv.type = LV_INDEV_TYPE_POINTER;
         s_indev_drv.read_cb = touch_read_cb;
         lv_indev_drv_register(&s_indev_drv);
-        Serial.println("[display] CST9217 touch registered");
+        Serial.println("[display] touch registered");
     }
 
     Serial.printf("[display] PSRAM free: %u KB\n", (unsigned)(ESP.getFreePsram() / 1024));
@@ -174,7 +205,13 @@ bool begin() {
 
 void loop() { lv_timer_handler(); }
 
-void setBrightness(uint8_t v) { if (s_gfx) s_gfx->setBrightness(v); }
+void setBrightness(uint8_t v) {
+#if defined(BOARD_SPOTPEAR_LCD185)
+    ledcWrite(PIN_BACKLIGHT, v);   // PWM backlight — no panel brightness command on this display
+#else
+    if (s_gfx) s_gfx->setBrightness(v);
+#endif
+}
 
 void setRotation(uint8_t quarters) {
     s_rot = (uint8_t)(quarters & 3);   // 0..3 = 0°/90°/180°/270°
