@@ -58,6 +58,7 @@ static uint32_t              g_idleDimMs = IDLE_DIM_MS;              // dim afte
 static bool                  g_showSweep = true;                     // rotating sweep line on/off (web/NVS)
 static int                   g_units = 0;                            // 0=Aviation 1=Metric 2=Imperial (web/NVS)
 static bool                  g_showAirports = true;                  // airport markers on/off (web/NVS)
+static bool                  g_showCities = true;                    // major city markers on/off (web/NVS)
 static int                   g_minAltFt = 0;                         // minimum aircraft altitude filter, ft; 0 = off
 static bool                  g_milOnly = false;                      // only show military-flagged aircraft                  
 static int                   g_rotation = 0;                         // display rotation 0/1/2/3 = 0/90/180/270 (web/NVS)
@@ -928,6 +929,7 @@ static void handleRoot() {
         "<label>Dim screen after</label><select onchange='d(this.value)'>%s</select>"
         "<label><input type=checkbox class=ck %s onchange='sw(this.checked)'>Show radar sweep</label>"
         "<label><input type=checkbox class=ck %s onchange='ap(this.checked)'>Show airports</label>"
+        "<label><input type=checkbox class=ck %s onchange='ct(this.checked)'>Show major cities</label>"
         "<label>Minimum altitude</label><select onchange='ma(this.value)'>%s</select>"
         "<label><input type=checkbox class=ck %s onchange='mo(this.checked)'>Military aircraft only</label>"
         "<label>Aircraft trails</label><select onchange='tl(this.value)'>%s</select>"
@@ -971,6 +973,7 @@ static void handleRoot() {
         "function st(c){fetch('/standby?v='+(c?0:1)+'&save=1');}"
         "function sw(c){fetch('/sweep?v='+(c?1:0)+'&save=1');}"
         "function ap(c){fetch('/airports?v='+(c?1:0)+'&save=1');}"
+        "function ct(c){fetch('/cities?v='+(c?1:0)+'&save=1');}"
         "function ma(v){fetch('/altmin?v='+v+'&save=1');}"
         "function mo(c){fetch('/milonly?v='+(c?1:0)+'&save=1');}"
         "function tl(v){fetch('/trail?v='+v+'&save=1');}"
@@ -1023,7 +1026,7 @@ static void handleRoot() {
         tzopts.c_str(),
         g_standbyMode ? "" : "checked",
         g_brightnessDay, iopts.c_str(), g_showSweep ? "checked" : "",
-        g_showAirports ? "checked" : "", maopts.c_str(), g_milOnly ? "checked" : "",
+        g_showAirports ? "checked" : "", g_showCities ? "checked" : "", maopts.c_str(), g_milOnly ? "checked" : "",
         tlopts.c_str(), rotopts.c_str(), uopts.c_str(),
         g_volume, g_muted ? "checked" : "", aopts.c_str(), popts.c_str(),
         updateLastText.c_str(),
@@ -1248,6 +1251,20 @@ static void handleAirports() {   // show/hide airport markers (live)
     g_web.send(200, "text/plain", "ok");
 }
 
+static void handleCities() {   // show/hide major city markers (live)
+    if (g_web.hasArg("v")) {
+        g_showCities = g_web.arg("v").toInt() != 0;
+        radar::setCitiesEnabled(g_showCities);
+        if (g_web.hasArg("save")) {
+            Preferences p;
+            p.begin("deskradar", false);
+            p.putBool("cities", g_showCities);
+            p.end();
+        }
+    }
+    g_web.send(200, "text/plain", "ok");
+}
+
 static void handleRotate() {   // display rotation 0/90/180/270 for any USB-C orientation (live)
     if (g_web.hasArg("v")) {
         g_rotation = constrain((int)g_web.arg("v").toInt(), 0, 3);
@@ -1347,11 +1364,13 @@ void setup() {
         const int t = p.getInt("theme", THEME_PHOSPHOR);
         g_showSweep = p.getBool("sweep", true);
         g_showAirports = p.getBool("airports", true);
+        g_showCities = p.getBool("cities", true);
         g_rotation = p.getInt("rot", 0);
         p.end();
         radar::setTheme(t);
         radar::setSweepEnabled(g_showSweep);
         radar::setAirportsEnabled(g_showAirports);
+        radar::setCitiesEnabled(g_showCities);
         radar::setTrailLength(g_trailLen);
         display::setRotation((uint8_t)g_rotation);
     }
@@ -1432,6 +1451,7 @@ void setup() {
     g_web.on("/idle", handleIdle);
     g_web.on("/sweep", handleSweep);
     g_web.on("/airports", handleAirports);
+    g_web.on("/cities", handleCities);
     g_web.on("/altmin", handleAltMin);
     g_web.on("/milonly", handleMilOnly);
 g_web.on("/trail", handleTrail);

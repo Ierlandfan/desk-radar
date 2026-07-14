@@ -68,6 +68,8 @@ void setSweepEnabled(bool on);                   // show/hide the rotating sweep
 bool sweepEnabled();
 void setAirportsEnabled(bool on);                // show/hide airport markers on the scope
 bool airportsEnabled();
+void setCitiesEnabled(bool on);                  // show/hide major city markers on the scope
+bool citiesEnabled();
 void setTrailLength(int level);                  // 0=off 1=short 2=medium 3=long (aircraft trails + flow)
 void setMaxOnScreen(int n);                       // how many (nearest) aircraft to draw on the scope
 

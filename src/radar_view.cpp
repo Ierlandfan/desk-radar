@@ -8,6 +8,8 @@
 #include "geo.h"
 #include "coastline.h"
 #include "airports.h"
+#include "borders.h"
+#include "cities.h"
 #include <lvgl.h>
 #include <math.h>
 #include <stdio.h>
@@ -36,8 +38,13 @@
 // coastline outline — steel blue, deliberately off the red/amber/lime/green/cyan
 // altitude-trail palette so land never reads as an aircraft track.
 #define COAST_COLOR lv_color_hex(0x4E86C6)
+// country borders — a darker, desaturated blue so they read as "under" the coastline,
+// not competing with it.
+#define BORDER_COLOR lv_color_hex(0x395C7A)
 // airport markers — a neutral muted grey-blue so they sit quietly under the traffic.
 #define AIRPORT_COLOR lv_color_hex(0x8A93A6)
+// city markers — muted olive, distinct from both the coastline blue and airport grey-blue.
+#define CITY_COLOR lv_color_hex(0x7C8A64)
 // ---- dragon palette (DBZ) ----
 #define DRG_BLIP   lv_color_hex(0xFFE11A)
 #define DRG_EMERG  lv_color_hex(0xFF4D2E)
@@ -82,6 +89,7 @@ static lv_obj_t  *s_rangeLbl  = nullptr;
 static bool       s_rangeLblVisible = true;
 static bool       s_sweepEnabled    = true;
 static bool       s_airportsEnabled = true;
+static bool       s_citiesEnabled = true;
 static int        s_trailMax        = TRAIL_MAX;   // per-aircraft trail length (0 = off)
 static int        s_flowMax         = FLOW_MAX;    // persistent flow-layer segments (0 = off)
 static lv_timer_t *s_timer    = nullptr;
@@ -206,16 +214,21 @@ static void grid_draw_cb(lv_event_t *e) {
         td.border_color = lv_color_hex(0x8A4A00);
         td.border_width = 1;
         td.border_opa = 160;
+        borders_draw(d, BORDER_COLOR, 110, 1);     // country borders under the coastline
         coastline_draw(d, COAST_COLOR, 170, 2);    // landmass outline under the triangle
         if (s_airportsEnabled) airports_draw(d, AIRPORT_COLOR, 150);
+        if (s_citiesEnabled) cities_draw(d, CITY_COLOR, 150);
         lv_draw_polygon(d, &td, tri, 3);
         return;
     }
 
-    // coastline first, so the rings/crosshair sit cleanly on top of it.
-    // Steel blue + 2 px so it reads as a map outline, distinct from the green altitude trails.
+    // borders + coastline first, so the rings/crosshair sit cleanly on top of them.
+    // Steel blue + 2 px so the coastline reads as a map outline, distinct from the green
+    // altitude trails; borders are thinner/dimmer so they sit "under" the coastline.
+    borders_draw(d, BORDER_COLOR, 110, 1);
     coastline_draw(d, COAST_COLOR, 165, 2);
     if (s_airportsEnabled) airports_draw(d, AIRPORT_COLOR, 150);
+    if (s_citiesEnabled) cities_draw(d, CITY_COLOR, 150);
 
     // phosphor: concentric rings + crosshair
     lv_draw_arc_dsc_t ad;
@@ -601,6 +614,12 @@ void setAirportsEnabled(bool on) {
 }
 bool airportsEnabled() { return s_airportsEnabled; }
 
+void setCitiesEnabled(bool on) {
+    s_citiesEnabled = on;
+    if (s_gridLayer) lv_obj_invalidate(s_gridLayer);   // repaint the chrome with/without markers
+}
+bool citiesEnabled() { return s_citiesEnabled; }
+
 // 0 = off, 1 = short, 2 = medium (default), 3 = long. Controls both the per-aircraft
 // trail and the persistent flow layer (the long-lived "where everything has been" tracks).
 void setTrailLength(int level) {
@@ -706,7 +725,9 @@ void update(const std::vector<Aircraft> &aircraft, const RadarSettings &s) {
         const bool firstFix = (s_coRange < 0.0f);
         s_coLat = s.homeLat; s_coLon = s.homeLon; s_coRange = s.rangeKm;
         coastline_project(s.homeLat, s.homeLon, s.rangeKm, s_cx, s_cy, R);
+        borders_project(s.homeLat, s.homeLon, s.rangeKm, s_cx, s_cy, R);
         airports_project(s.homeLat, s.homeLon, s.rangeKm, s_cx, s_cy, R);
+        cities_project(s.homeLat, s.homeLon, s.rangeKm, s_cx, s_cy, R);
         if (s_gridLayer) lv_obj_invalidate(s_gridLayer);
         if (!firstFix) {
             // Scope scale/center changed: old trails were plotted at the previous
