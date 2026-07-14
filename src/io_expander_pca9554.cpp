@@ -16,8 +16,20 @@ static bool wr(uint8_t reg, uint8_t val) {
     return Wire.endTransmission() == 0;
 }
 
+// One-shot full-bus scan so a wrong I2C_ADDR_IO_EXPANDER guess (or touch/RTC address) shows
+// up in the serial log on the very first boot, instead of needing a separate scanner sketch.
+static void scanBus() {
+    Serial.println("[i2c] scanning bus...");
+    for (uint8_t addr = 0x08; addr <= 0x77; ++addr) {
+        Wire.beginTransmission(addr);
+        if (Wire.endTransmission() == 0) Serial.printf("[i2c]   found device at 0x%02X\n", addr);
+    }
+    Serial.println("[i2c] scan done");
+}
+
 bool ioexp_begin() {
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);   // idempotent — shared bus
+    scanBus();
 
     const uint8_t outputs = (uint8_t)((1 << EXIO_LCD_RST) | (1 << EXIO_TP_RST));
     s_outputShadow = 0xFF;   // both reset lines start deasserted (high)
